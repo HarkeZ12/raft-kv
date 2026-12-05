@@ -4,27 +4,31 @@
 //	go run ./cmd/node -id 2
 //	go run ./cmd/node -id 3
 //
-// Type a line in the leader's terminal to add it to the replicated log.
-// Stop a node with Ctrl+C to simulate a crash, start it again to bring it back.
-// Its term, vote and log are kept in data/node-<id>.json.
+// Each node serves the client API (see package kv) on its -api address;
+// use the kv command to talk to the cluster. Stop a node with Ctrl+C to
+// simulate a crash, start it again to bring it back. Its term, vote and log
+// are kept in data/node-<id>.json.
 package main
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/HarkeZ12/raft-kv/kv"
 	"github.com/HarkeZ12/raft-kv/raft"
 )
 
 func main() {
 	id := flag.Int("id", 0, "this node's id (must appear in -peers)")
 	peersFlag := flag.String("peers", "1=127.0.0.1:9001,2=127.0.0.1:9002,3=127.0.0.1:9003",
-		"all nodes in the cluster as id=host:port, comma separated")
+		"Raft address of every node as id=host:port, comma separated")
+	apiFlag := flag.String("api", "1=127.0.0.1:8001,2=127.0.0.1:8002,3=127.0.0.1:8003",
+		"client API (HTTP) address of every node, same format")
 	dataDir := flag.String("data", "data", "directory for the saved term, vote and log")
 	flag.Parse()
 
@@ -37,16 +41,26 @@ func main() {
 		fail("-id %d is not in -peers", *id)
 	}
 	delete(peers, *id)
+	apiAddrs, err := parsePeers(*apiFlag)
+	if err != nil {
+		fail("bad -api: %v", err)
+	}
+	if _, ok := apiAddrs[*id]; !ok {
+		fail("-id %d is not in -api", *id)
+	}
 
-	// Listen on all interfaces so other machines can reach us too.
 	_, port, err := net.SplitHostPort(own)
 	if err != nil {
 		fail("bad address %q: %v", own, err)
 	}
-	ln, err := net.Listen("tcp", ":"+port)
+	ln := listen(port)
+	_, apiPort, err := net.SplitHostPort(apiAddrs[*id])
 	if err != nil {
-		fail("cannot listen on port %s: %v", port, err)
+		fail("bad address %q: %v", apiAddrs[*id], err)
 	}
+	apiLn := listen(apiPort)
+
+	store := kv.NewStore()
 
 	node, err := raft.NewNode(raft.Options{
 		ID:        *id,
@@ -54,31 +68,28 @@ func main() {
 		Listener:  ln,
 		Config:    raft.DefaultConfig(),
 		DataDir:   *dataDir,
+		Apply:     store.Apply,
 		LogOutput: os.Stdout,
 	})
 	if err != nil {
 		fail("cannot start: %v", err)
 	}
+	store.Attach(node)
 	node.Start()
 
-	fmt.Println(">>> type a command and press Enter (only the leader accepts commands)")
-	in := bufio.NewScanner(os.Stdin)
-	for in.Scan() {
-		cmd := strings.TrimSpace(in.Text())
-		if cmd == "" {
-			continue
-		}
-		if index, term, ok := node.Submit(cmd); ok {
-			fmt.Printf(">>> accepted as entry #%d in term %d, waiting for a majority\n", index, term)
-			continue
-		}
-		if s := node.Status(); s.LeaderID != -1 {
-			fmt.Printf(">>> I am not the leader, type it in node %d's terminal\n", s.LeaderID)
-		} else {
-			fmt.Println(">>> there is no leader right now, try again in a moment")
-		}
+	fmt.Printf(">>> client API on http://%s\n", apiAddrs[*id])
+	if err := http.Serve(apiLn, kv.NewHandler(*id, store, node, apiAddrs)); err != nil {
+		fail("client API stopped: %v", err)
 	}
-	select {} // stdin closed (e.g. started in the background): keep serving
+}
+
+// listen on all interfaces so other machines can reach us too.
+func listen(port string) net.Listener {
+	ln, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		fail("cannot listen on port %s: %v", port, err)
+	}
+	return ln
 }
 
 func parsePeers(s string) (map[int]string, error) {
