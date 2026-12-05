@@ -9,7 +9,7 @@ Built step by step to learn how systems like etcd and Consul keep data consisten
 - [x] Phase 1: leader election (terms, RequestVote, heartbeats)
 - [x] Phase 2: log replication, commit on a majority, persistence to disk
 - [x] Phase 3: key-value store on top of the log, HTTP API, client that finds the leader
-- [ ] Phase 4: run across two machines on a home network
+- [x] Phase 4: run across two machines on a home network (laptop + desktop running WSL2)
 
 ## Run it
 
@@ -35,6 +35,25 @@ The client can talk to any node: followers redirect it to the leader, and when a
 Try killing the leader with Ctrl+C while using the client: after a short pause for the election, the data is still there and writes keep working. Start the node again and it catches up. Each node keeps its term, vote and log in `data/node-<id>.json`; delete `data/` to start from scratch.
 
 Timing is slowed down (heartbeat 500 ms, election timeout 1.5-3 s) so the node logs are readable.
+
+## Across machines
+
+Every node takes the full cluster layout, so the same flags work on every machine. Example with two nodes on a laptop (192.168.0.25) and one on a desktop (192.168.0.14):
+
+```bash
+P="-peers 1=192.168.0.25:9001,2=192.168.0.25:9002,3=192.168.0.14:9003 \
+   -api 1=192.168.0.25:8001,2=192.168.0.25:8002,3=192.168.0.14:8003"
+go run ./cmd/node -id 1 $P      # laptop
+go run ./cmd/node -id 2 $P      # laptop
+go run ./cmd/node -id 3 $P      # desktop
+go run ./cmd/kv -nodes 192.168.0.25:8001,192.168.0.25:8002,192.168.0.14:8003 status
+```
+
+Go builds static binaries, so the desktop does not even need Go: `CGO_ENABLED=0 go build ./cmd/node` and copy the file over.
+
+With only two machines, one of them hosts two of the three nodes. Turn off the desktop and the laptop still has a majority, so the cluster keeps working. Turn off the laptop and the desktop's single node can never win an election: the data is safe but the cluster stops until a majority is back. Real deployments spread nodes across independent machines, racks or data centres for exactly this reason.
+
+If the desktop runs WSL2 with mirrored networking, Windows blocks inbound connections to WSL by default; add a Hyper-V firewall rule for the ports (`New-NetFirewallHyperVRule`). While only one direction worked, the desktop node never heard the leader's heartbeats, kept starting elections with ever higher terms and forced the healthy leader to step down again and again. That is the "disruptive server" problem that Raft's PreVote extension solves.
 
 ## How it fits together
 
