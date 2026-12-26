@@ -24,13 +24,13 @@ go run ./cmd/node -id 3
 Then use the client from a fourth one:
 
 ```bash
-go run ./cmd/kv set name Harun
-go run ./cmd/kv get name
-go run ./cmd/kv del name
+go run ./cmd/kv set color blue
+go run ./cmd/kv get color
+go run ./cmd/kv del color
 go run ./cmd/kv status        # role, term, log and commit position of every node
 ```
 
-The client can talk to any node: followers redirect it to the leader, and when a node is down it tries the others. Every node also serves plain HTTP, so `curl -L localhost:8001/kv/name` works too (`PUT` with the value as the body, `DELETE` to remove).
+The client can talk to any node: followers redirect it to the leader, and when a node is down it tries the others. Every node also serves plain HTTP, so `curl -L localhost:8001/kv/color` works too (`PUT` with the value as the body, `DELETE` to remove).
 
 Try killing the leader with Ctrl+C while using the client: after a short pause for the election, the data is still there and writes keep working. Start the node again and it catches up. Each node keeps its term, vote and log in `data/node-<id>.json`; delete `data/` to start from scratch.
 
@@ -38,15 +38,15 @@ Timing is slowed down (heartbeat 500 ms, election timeout 1.5-3 s) so the node l
 
 ## Across machines
 
-Every node takes the full cluster layout, so the same flags work on every machine. Example with two nodes on a laptop (192.168.0.25) and one on a desktop (192.168.0.14):
+Every node takes the full cluster layout, so the same flags work on every machine. Example with two nodes on a laptop (192.168.1.10) and one on a desktop (192.168.1.20):
 
 ```bash
-P="-peers 1=192.168.0.25:9001,2=192.168.0.25:9002,3=192.168.0.14:9003 \
-   -api 1=192.168.0.25:8001,2=192.168.0.25:8002,3=192.168.0.14:8003"
+P="-peers 1=192.168.1.10:9001,2=192.168.1.10:9002,3=192.168.1.20:9003 \
+   -api 1=192.168.1.10:8001,2=192.168.1.10:8002,3=192.168.1.20:8003"
 go run ./cmd/node -id 1 $P      # laptop
 go run ./cmd/node -id 2 $P      # laptop
 go run ./cmd/node -id 3 $P      # desktop
-go run ./cmd/kv -nodes 192.168.0.25:8001,192.168.0.25:8002,192.168.0.14:8003 status
+go run ./cmd/kv -nodes 192.168.1.10:8001,192.168.1.10:8002,192.168.1.20:8003 status
 ```
 
 Go builds static binaries, so the desktop does not even need Go: `CGO_ENABLED=0 go build ./cmd/node` and copy the file over.
